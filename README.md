@@ -43,7 +43,25 @@ enviado aos dispositivos.
 
 ## Instalação
 
-Requer Windows 10/11 e Python 3.12+.
+Baixe o **`BatteryBar.exe`** na
+[página de releases](https://github.com/GabrielbrL23/bateria-na-barra/releases)
+e abra. Só isso: é um executável portátil de um arquivo só — não
+precisa instalar nada, nem Python. Requer Windows 10/11.
+
+Na primeira abertura ele cria o atalho **BatteryBar** na área de
+trabalho. No painel, marque **Iniciar com o Windows** para ele abrir
+sozinho ao ligar o PC. As atualizações chegam sozinhas, assinadas
+digitalmente (veja a seção de segurança).
+
+> Como o executável não tem assinatura comercial de código, o Windows
+> SmartScreen pode mostrar um aviso na primeira abertura ("O Windows
+> protegeu o seu PC"). Clique em **Mais informações → Executar assim
+> mesmo**. O código-fonte completo está neste repositório.
+
+<details>
+<summary>Rodar pelo código-fonte (opcional)</summary>
+
+Requer Python 3.12+:
 
 ```powershell
 winget install -e --id Python.Python.3.12
@@ -51,9 +69,9 @@ py -m pip install hidapi pystray pillow
 py app_bateria.py
 ```
 
-Na primeira abertura ele cria o atalho **BatteryBar** na área de
-trabalho. No painel, marque **Iniciar com o Windows** para ele abrir
-sozinho ao ligar o PC.
+Para compilar o executável portátil: `py compilar.py`
+(gera `dist/BatteryBar.exe`).
+</details>
 
 ## Atualização automática e segurança
 

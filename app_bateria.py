@@ -41,17 +41,26 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.2.0"
+VERSAO = "2.3.0"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
-PASTA = os.path.dirname(os.path.abspath(__file__))
+# Rodando como .exe compilado (PyInstaller) ou como script Python?
+CONGELADO = getattr(sys, "frozen", False)
+if CONGELADO:
+    PASTA = os.path.dirname(os.path.abspath(sys.executable))
+    _MANIFESTO = "versao-exe.json"
+else:
+    PASTA = os.path.dirname(os.path.abspath(__file__))
+    _MANIFESTO = "versao.json"
 ARQUIVO_CONFIG = os.path.join(PASTA, "config.json")
 
 config = {
     "limite_alerta": 20,
     "iniciar_com_windows": False,
-    "url_atualizacao": "",
+    "url_atualizacao": (
+        "https://raw.githubusercontent.com/GabrielbrL23/"
+        "bateria-na-barra/main/" + _MANIFESTO),
 }
 status_atualizacao = "Atualizações automáticas desligadas (sem URL no config.json)."
 painel_solicitado = threading.Event()
@@ -366,18 +375,20 @@ def assinatura_valida(assinatura_hex, mensagem):
         return False
 
 
-_PREFIXO_ATUALIZACAO = (
-    "https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/")
+_PREFIXOS_ATUALIZACAO = (
+    "https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/",
+    "https://github.com/GabrielbrL23/bateria-na-barra/releases/download/",
+)
 
 
 def baixar(url):
     # So baixa do repositorio oficial, via HTTPS, com limite de tamanho.
-    if not url.startswith(_PREFIXO_ATUALIZACAO):
+    if not url.startswith(_PREFIXOS_ATUALIZACAO):
         raise ValueError("URL de atualização fora do repositório oficial")
     pedido = urllib.request.Request(url, headers={"User-Agent": "BatteryBar"})
-    with urllib.request.urlopen(pedido, timeout=20) as resposta:
-        dados = resposta.read(2_000_001)
-    if len(dados) > 2_000_000:
+    with urllib.request.urlopen(pedido, timeout=60) as resposta:
+        dados = resposta.read(60_000_001)
+    if len(dados) > 60_000_000:
         raise ValueError("arquivo de atualização grande demais")
     return dados
 
@@ -414,13 +425,26 @@ def verificar_atualizacao():
         if assinatura.lower() != str(manifesto["sha256"]).lower():
             status_atualizacao = "Atualização recusada: assinatura não confere."
             return
-        compile(codigo.decode("utf-8"), "app_bateria.py", "exec")  # nao instala codigo quebrado
-        caminho = os.path.abspath(__file__)
-        with open(caminho + ".bak", "wb") as f:
-            with open(caminho, "rb") as atual:
-                f.write(atual.read())
-        with open(caminho, "wb") as f:
-            f.write(codigo)
+        if CONGELADO:
+            if not codigo.startswith(b"MZ"):
+                raise ValueError("arquivo baixado não é um executável")
+            caminho = os.path.abspath(sys.executable)
+            novo = caminho + ".novo"
+            with open(novo, "wb") as f:
+                f.write(codigo)
+            reserva = caminho + ".bak"
+            if os.path.exists(reserva):
+                os.remove(reserva)
+            os.rename(caminho, reserva)  # Windows permite renomear o .exe em uso
+            os.rename(novo, caminho)
+        else:
+            compile(codigo.decode("utf-8"), "app_bateria.py", "exec")  # nao instala codigo quebrado
+            caminho = os.path.abspath(__file__)
+            with open(caminho + ".bak", "wb") as f:
+                with open(caminho, "rb") as atual:
+                    f.write(atual.read())
+            with open(caminho, "wb") as f:
+                f.write(codigo)
         status_atualizacao = f"Versão {nova} instalada. Reiniciando..."
         for estado in DISPOSITIVOS:
             if estado.icone is not None:
@@ -433,7 +457,10 @@ def verificar_atualizacao():
                     pass
                 break
         time.sleep(2)
-        subprocess.Popen([sys.executable, caminho])
+        if CONGELADO:
+            subprocess.Popen([caminho])
+        else:
+            subprocess.Popen([sys.executable, caminho])
         os._exit(0)
     except Exception as e:
         status_atualizacao = f"Não consegui verificar atualizações: {e}"
@@ -450,8 +477,11 @@ def aplicar_iniciar_com_windows(ativar):
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, chave, 0, winreg.KEY_SET_VALUE) as k:
             if ativar:
-                pythonw = sys.executable.replace("python.exe", "pythonw.exe")
-                comando = f'"{pythonw}" "{os.path.abspath(__file__)}"'
+                if CONGELADO:
+                    comando = f'"{os.path.abspath(sys.executable)}"'
+                else:
+                    pythonw = sys.executable.replace("python.exe", "pythonw.exe")
+                    comando = f'"{pythonw}" "{os.path.abspath(__file__)}"'
                 winreg.SetValueEx(k, "BatteryBar", 0, winreg.REG_SZ, comando)
                 try:
                     winreg.DeleteValue(k, "BateriaNaBarra")  # nome antigo
@@ -652,14 +682,19 @@ def garantir_atalho():
         import base64
         import io
 
-        pasta = os.path.dirname(os.path.abspath(__file__))
+        pasta = PASTA
         caminho_icone = os.path.join(pasta, "batterybar.ico")
         img = Image.open(io.BytesIO(base64.b64decode(LOGO_APP))).convert("RGBA")
         img.save(caminho_icone, sizes=[(16, 16), (24, 24), (32, 32),
                                        (48, 48), (64, 64), (128, 128), (256, 256)])
-        pythonw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-        if not os.path.exists(pythonw):
-            pythonw = sys.executable
+        if CONGELADO:
+            alvo = os.path.abspath(sys.executable)
+            argumentos = ""
+        else:
+            alvo = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            if not os.path.exists(alvo):
+                alvo = sys.executable
+            argumentos = '\"' + os.path.abspath(__file__) + '\"' 
         area = os.path.join(os.path.expanduser("~"), "Desktop")
         antigo = os.path.join(area, "Bateria na Barra.lnk")
         if os.path.exists(antigo):
@@ -667,8 +702,8 @@ def garantir_atalho():
         comando = (
             "$s=(New-Object -ComObject WScript.Shell).CreateShortcut("
             f"'{os.path.join(area, 'BatteryBar.lnk')}');"
-            f"$s.TargetPath='{pythonw}';"
-            f"$s.Arguments='\"{os.path.abspath(__file__)}\"';"
+            f"$s.TargetPath='{alvo}';"
+            f"$s.Arguments='{argumentos}';"
             f"$s.WorkingDirectory='{pasta}';"
             f"$s.IconLocation='{caminho_icone}';$s.Save()"
         )
@@ -679,8 +714,7 @@ def garantir_atalho():
         # Atalho e conveniencia; nunca impede o app de abrir. Deixa o
         # motivo registrado ao lado do app para diagnostico.
         try:
-            pasta = os.path.dirname(os.path.abspath(__file__))
-            with open(os.path.join(pasta, "atalho-erro.txt"), "w", encoding="utf-8") as f:
+            with open(os.path.join(PASTA, "atalho-erro.txt"), "w", encoding="utf-8") as f:
                 f.write(repr(e))
         except Exception:
             pass
