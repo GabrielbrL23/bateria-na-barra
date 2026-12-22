@@ -1,6 +1,6 @@
 {
-  "versao": "2.3.0",
+  "versao": "2.4.0",
   "url": "https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/main/app_bateria.py",
-  "sha256": "ffbb568c4e37c11f849c5f6513bd3933ef47e512ff7e4d79c87c1e1e8ad2da4f",
-  "assinatura": "07c1ad94f629d30550be8e0d15969e463e74f27426eeb128444daf0f57ff7b964a7cf0ccf91221720f7a6af98c259b32dc384078b5eab045f7417c60f8575b00"
+  "sha256": "fa4561a7add7533a5efc900daab4ad6ddbd0c8312425231560cb917e8006d385",
+  "assinatura": "a93b88c3b2441aa34c348634e132914188c6dc915b46a26a65248b20de742715b917e9a7c17c82bb83645c802603bb0fe05ff9efa8e3bb0a7f686a57bad5ae0e"
 }

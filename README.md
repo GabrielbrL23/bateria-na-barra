@@ -21,8 +21,12 @@
 - **Painel** ao clicar num ícone: logo da marca, modelo, porcentagem
   grande e barra de bateria de cada periférico.
 - **Alerta de bateria baixa** por notificação do Windows quando um
-  dispositivo cruza o limite que você escolher (padrão: 20%) — avisa
-  uma vez, sem ficar apitando.
+  dispositivo cruza o limite que você escolher — com som opcional,
+  repetição programável e ícone piscando em alerta.
+- **Aviso de carga completa** quando um dispositivo chega a 100%
+  carregando.
+- **Tela de configurações** na própria janela, cada opção com um
+  "?" que explica o que ela faz ao passar o mouse.
 - **Inicia com o Windows** (opcional) e cria atalho na área de
   trabalho com a logo do programa.
 - **Atualização automática assinada** (veja a seção de segurança).

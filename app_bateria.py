@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.3.0"
+VERSAO = "2.4.0"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -58,11 +58,17 @@ ARQUIVO_CONFIG = os.path.join(PASTA, "config.json")
 config = {
     "limite_alerta": 20,
     "iniciar_com_windows": False,
+    "som_alerta": True,
+    "aviso_carga_completa": True,
+    "repetir_alerta_min": 0,  # 0 = avisa uma vez so
+    "atualizacoes_automaticas": True,
+    "piscar_icone": False,
+    "mostrar_porcentagem": True,
     "url_atualizacao": (
         "https://raw.githubusercontent.com/GabrielbrL23/"
         "bateria-na-barra/main/" + _MANIFESTO),
 }
-status_atualizacao = "Atualizações automáticas desligadas (sem URL no config.json)."
+status_atualizacao = ""  # so aparece quando o usuario clica em verificar
 painel_solicitado = threading.Event()
 
 
@@ -89,7 +95,6 @@ LOGO_APP = "iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAYAAABccqhmAAA03klEQVR42u2deZRd1XXm
 LOGOS = {
     "basike": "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",
     "attackshark": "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",
-    "havit": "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",
 }
 
 
@@ -104,14 +109,16 @@ class Estado:
         self.porcentagem = None  # None = sem leitura
         self.carregando = False
         self.alertado = False
+        self.ultimo_alerta = 0
+        self.avisou_cheio = False
+        self.piscando = False  # fase atual do pisca-pisca do icone
         self.icone = None
         self.desenhado = None  # ultimo estado ja desenhado no icone
 
 
 teclado = Estado("Teclado Basike-309B", "T", "Basike", "Teclado", "BA-KEY309B", "basike")
 mouse = Estado("Mouse Attack Shark X11", "M", "Attack Shark", "Mouse", "X11", "attackshark")
-headset = Estado("Headset Havit Fuxi H3", "F", "Havit", "Headset", "Fuxi H3", "havit")
-DISPOSITIVOS = [teclado, mouse, headset]
+DISPOSITIVOS = [teclado, mouse]
 
 
 def cor_do_nivel(pct):
@@ -137,16 +144,29 @@ def _fonte(tamanho):
 
 
 def desenhar_icone(estado):
-    """Icone 64x64: fundo arredondado colorido, % grande, letra do aparelho."""
+    """Icone 64x64: fundo escuro, numero gigante na cor do nivel."""
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     desenho = ImageDraw.Draw(img)
-    desenho.rounded_rectangle([1, 1, 62, 62], radius=14, fill=cor_do_nivel(estado.porcentagem))
+    # Versoes mais vivas das cores do nivel, para ler bem no fundo escuro.
+    cor = {(110, 110, 110): (160, 165, 175), (220, 53, 53): (255, 90, 90),
+           (240, 165, 0): (255, 190, 60),
+           (46, 160, 67): (90, 220, 120)}[cor_do_nivel(estado.porcentagem)]
+    desenho.rounded_rectangle([1, 1, 62, 62], radius=12,
+                              fill=(20, 22, 26), outline=cor, width=4)
+    if estado.piscando:
+        return img  # fase apagada do pisca-pisca em alerta
+    if not config["mostrar_porcentagem"] and estado.porcentagem is not None:
+        # So a barra de nivel, sem numero.
+        desenho.rounded_rectangle([12, 24, 52, 40], radius=4,
+                                  outline=cor, width=3)
+        largura = int(34 * estado.porcentagem / 100)
+        if largura:
+            desenho.rectangle([15, 27, 15 + largura, 37], fill=cor)
+        desenho.rectangle([54, 28, 58, 36], fill=cor)
+        return img
     texto = "?" if estado.porcentagem is None else str(estado.porcentagem)
-    tamanho = 34 if len(texto) <= 2 else 26
-    fonte = _fonte(tamanho)
-    fonte_letra = _fonte(16)
-    desenho.text((32, 27), texto, font=fonte, fill="white", anchor="mm")
-    desenho.text((32, 52), estado.rotulo, font=fonte_letra, fill="white", anchor="mm")
+    tamanho = 44 if len(texto) <= 2 else 34
+    desenho.text((32, 33), texto, font=_fonte(tamanho), fill=cor, anchor="mm")
     return img
 
 
@@ -154,7 +174,8 @@ def redesenhar(estado, forcar=False):
     if estado.icone is None:
         return
     assinatura = (estado.porcentagem, estado.carregando,
-                  config["limite_alerta"])
+                  config["limite_alerta"], config["mostrar_porcentagem"],
+                  estado.piscando)
     if not forcar and assinatura == estado.desenhado:
         return  # nada visivel mudou: nao gasta CPU redesenhando
     estado.desenhado = assinatura
@@ -166,23 +187,56 @@ def redesenhar(estado, forcar=False):
         estado.icone.title = f"{estado.nome}: {estado.porcentagem}%{extra}"
 
 
+def tocar_som():
+    if not config["som_alerta"] or sys.platform != "win32":
+        return
+
+    def _beep():
+        try:
+            import winsound
+
+            winsound.Beep(880, 180)
+            winsound.Beep(880, 180)
+        except Exception:
+            pass
+
+    threading.Thread(target=_beep, daemon=True).start()
+
+
+def _notificar(estado, texto, titulo):
+    if estado.icone is None:
+        return
+    try:
+        estado.icone.notify(texto, titulo)
+    except Exception:
+        pass
+    tocar_som()
+
+
 def atualizar(estado, porcentagem, carregando=False):
     estado.porcentagem = porcentagem
     estado.carregando = carregando
     redesenhar(estado)
     limite = config["limite_alerta"]
     if porcentagem is not None and porcentagem <= limite and not carregando:
-        if not estado.alertado and estado.icone is not None:
+        repetir = config["repetir_alerta_min"] * 60
+        if not estado.alertado or (repetir and
+                                   time.time() - estado.ultimo_alerta >= repetir):
             estado.alertado = True
-            try:
-                estado.icone.notify(
-                    f"{estado.nome} esta com {porcentagem}% de bateria.",
-                    "Bateria baixa",
-                )
-            except Exception:
-                pass
+            estado.ultimo_alerta = time.time()
+            _notificar(estado,
+                       f"{estado.nome} esta com {porcentagem}% de bateria.",
+                       "Bateria baixa")
     elif porcentagem is None or porcentagem > limite + 5 or carregando:
         estado.alertado = False
+    # Aviso de carga completa: uma vez, ao chegar a 100% carregando.
+    if carregando and porcentagem is not None and porcentagem >= 100:
+        if config["aviso_carga_completa"] and not estado.avisou_cheio:
+            estado.avisou_cheio = True
+            _notificar(estado, f"{estado.nome} carregou por completo (100%).",
+                       "Carga completa")
+    elif not carregando or porcentagem is None or porcentagem < 95:
+        estado.avisou_cheio = False
 
 
 # ---------- Mouse: escuta continua dos quadros do receptor ----------
@@ -393,7 +447,7 @@ def baixar(url):
     return dados
 
 
-def verificar_atualizacao():
+def verificar_atualizacao(manual=False):
     """Verifica, baixa, confere e instala a versao nova, se houver.
 
     O endereco em config["url_atualizacao"] deve apontar para um
@@ -404,26 +458,31 @@ def verificar_atualizacao():
     global status_atualizacao
     url_manifesto = (config.get("url_atualizacao") or "").strip()
     if not url_manifesto:
-        status_atualizacao = "Atualizações automáticas desligadas (sem URL no config.json)."
+        if manual:
+            status_atualizacao = "Atualizações automáticas desligadas (sem URL no config.json)."
         return
     try:
-        status_atualizacao = "Verificando atualizações..."
+        if manual:
+            status_atualizacao = "Verificando atualizações..."
         manifesto = json.loads(baixar(url_manifesto).decode("utf-8"))
         mensagem = "{}|{}|{}".format(
             manifesto["versao"], manifesto["url"], manifesto["sha256"]
         ).encode("utf-8")
         if not assinatura_valida(str(manifesto.get("assinatura", "")), mensagem):
-            status_atualizacao = "Atualização recusada: assinatura inválida."
+            if manual:
+                status_atualizacao = "Atualização recusada: assinatura inválida."
             return
         nova = str(manifesto["versao"])
         if comparar_versoes(nova, VERSAO) <= 0:
-            status_atualizacao = f"Você já está na versão mais nova ({VERSAO})."
+            if manual:
+                status_atualizacao = f"Você já está na versão mais nova ({VERSAO})."
             return
         status_atualizacao = f"Baixando a versão {nova}..."
         codigo = baixar(str(manifesto["url"]))
         assinatura = hashlib.sha256(codigo).hexdigest()
         if assinatura.lower() != str(manifesto["sha256"]).lower():
-            status_atualizacao = "Atualização recusada: assinatura não confere."
+            if manual:
+                status_atualizacao = "Atualização recusada: assinatura não confere."
             return
         if CONGELADO:
             if not codigo.startswith(b"MZ"):
@@ -463,7 +522,8 @@ def verificar_atualizacao():
             subprocess.Popen([sys.executable, caminho])
         os._exit(0)
     except Exception as e:
-        status_atualizacao = f"Não consegui verificar atualizações: {e}"
+        if manual:
+            status_atualizacao = f"Não consegui verificar atualizações: {e}"
 
 
 # ---------- Iniciar com o Windows ----------
@@ -523,12 +583,12 @@ def criar_painel():
     except Exception:
         pass
     raiz.configure(bg=FUNDO)
-    raiz.geometry("430x700")
+    raiz.geometry("520x920")  # altura ajustada ao conteudo no fim
     raiz.resizable(False, False)
     raiz.protocol("WM_DELETE_WINDOW", raiz.withdraw)  # fechar esconde; sai pelo icone
 
     cabecalho = tk.Frame(raiz, bg=FUNDO)
-    cabecalho.pack(pady=(18, 0))
+    cabecalho.pack(pady=(14, 0))
     try:
         img_logo = Image.open(io.BytesIO(base64.b64decode(LOGO_APP))).convert("RGBA")
         img_logo.thumbnail((44, 44))
@@ -539,7 +599,7 @@ def criar_painel():
     tk.Label(cabecalho, text="BatteryBar", font=("Segoe UI", 20, "bold"),
              bg=FUNDO, fg=TEXTO).pack(side="left")
     tk.Label(raiz, text=f"versão {VERSAO} · seus periféricos num olhar",
-             font=("Segoe UI", 9), bg=FUNDO, fg=SUAVE).pack(pady=(2, 14))
+             font=("Segoe UI", 9), bg=FUNDO, fg=SUAVE).pack(pady=(2, 10))
 
     # Logos das marcas embutidas no proprio arquivo (base64), para a
     # atualizacao automatica continuar sendo um arquivo so.
@@ -555,9 +615,11 @@ def criar_painel():
 
     rotulos = {}
     barras = {}
+    cartoes = []
     for estado in DISPOSITIVOS:
         cartao = tk.Frame(raiz, bg=CARTAO)
         cartao.pack(fill="x", padx=18, pady=6)
+        cartoes.append(cartao)
         linha = tk.Frame(cartao, bg=CARTAO)
         linha.pack(fill="x", padx=14, pady=(12, 2))
         logo = imagens_logo.get(estado.logo)
@@ -577,39 +639,174 @@ def criar_painel():
         barra.pack(fill="x", padx=14, pady=(8, 14))
         barras[estado.rotulo] = barra
 
-    # Configuracoes
-    tk.Label(raiz, text="Configurações", font=("Segoe UI", 13, "bold"),
-             bg=FUNDO, fg=TEXTO).pack(pady=(18, 6))
+    # ---------- Configuracoes ----------
+    def dica(widget, texto):
+        """Balao de ajuda: aparece ao passar o mouse sobre o '?'."""
+        balao = [None]
 
-    linha_limite = tk.Frame(raiz, bg=FUNDO)
-    linha_limite.pack(fill="x", padx=18)
-    tk.Label(linha_limite, text="Alertar abaixo de:", font=("Segoe UI", 10),
-             bg=FUNDO, fg=TEXTO).pack(side="left")
+        def mostrar(_evento):
+            if balao[0] is not None:
+                return
+            janela = tk.Toplevel(widget)
+            janela.overrideredirect(True)
+            janela.attributes("-topmost", True)
+            tk.Label(janela, text=texto, font=("Segoe UI", 9), bg="#2c313a",
+                     fg=TEXTO, justify="left", wraplength=260,
+                     padx=10, pady=7).pack()
+            janela.update_idletasks()
+            x = widget.winfo_rootx() - janela.winfo_width() + 18
+            y = widget.winfo_rooty() + 24
+            janela.geometry(f"+{max(4, x)}+{y}")
+            balao[0] = janela
+
+        def esconder(_evento):
+            if balao[0] is not None:
+                balao[0].destroy()
+                balao[0] = None
+
+        widget.bind("<Enter>", mostrar)
+        widget.bind("<Leave>", esconder)
+
+    def interrogacao(pai, texto):
+        # Caixa de tamanho fixo: todos os '?' identicos.
+        caixa = tk.Frame(pai, bg="#2c313a", width=20, height=20)
+        caixa.pack_propagate(False)
+        rotulo = tk.Label(caixa, text="?", font=("Segoe UI", 9, "bold"),
+                          bg="#2c313a", fg=SUAVE, cursor="question_arrow")
+        rotulo.pack(expand=True)
+        dica(caixa, texto)
+        dica(rotulo, texto)
+        return caixa
+
+    tela_config = tk.Frame(raiz, bg=FUNDO)  # escondida ate clicar no botao
+    cartao_config = tk.Frame(tela_config, bg=CARTAO)
+    cartao_config.pack(fill="x", padx=18, pady=(10, 0))
+    tk.Label(cartao_config, text="Configurações",
+             font=("Segoe UI", 14, "bold"), bg=CARTAO,
+             fg=TEXTO).pack(anchor="w", padx=16, pady=(14, 8))
+
+    def linha_controle(rotulo_texto, ajuda):
+        linha = tk.Frame(cartao_config, bg=CARTAO)
+        linha.pack(fill="x", padx=16, pady=5)
+        tk.Label(linha, text=rotulo_texto, font=("Segoe UI", 11),
+                 bg=CARTAO, fg=TEXTO).pack(side="left")
+        interrogacao(linha, ajuda).pack(side="left", padx=(8, 0))
+        return linha
+
+    def controle_menos_mais(linha, rotulo_valor, ajustar):
+        for texto, delta in (("+", 1), ("−", -1)):
+            tk.Button(linha, text=texto, command=lambda d=delta: ajustar(d),
+                      font=("Segoe UI", 13, "bold"), bg="#2c313a", fg=TEXTO,
+                      relief="flat", activebackground="#3a404c",
+                      activeforeground=TEXTO, width=3, pady=3,
+                      cursor="hand2").pack(side="right", padx=2)
+            if texto == "+":
+                rotulo_valor.pack(side="right", padx=2)
+
+    # Limite do alerta
+    linha_limite = linha_controle(
+        "Alertar abaixo de:",
+        "Quando a bateria do teclado ou do mouse cair para este valor "
+        "(ou menos), o BatteryBar mostra uma notificação de bateria baixa.")
     var_limite = tk.IntVar(value=config["limite_alerta"])
-    tk.Scale(linha_limite, from_=5, to=50, orient="horizontal", variable=var_limite,
-             bg=FUNDO, fg=TEXTO, troughcolor="#2c313a", highlightthickness=0,
-             length=150).pack(side="right")
+    rotulo_limite = tk.Label(linha_limite, text=f"{var_limite.get()}%",
+                             font=("Segoe UI", 13, "bold"), bg="#2c313a",
+                             fg=TEXTO, width=8, pady=5)
 
-    var_iniciar = tk.BooleanVar(value=config["iniciar_com_windows"])
-    tk.Checkbutton(raiz, text="Iniciar com o Windows", variable=var_iniciar,
-                   font=("Segoe UI", 10), bg=FUNDO, fg=TEXTO,
-                   selectcolor=CARTAO, activebackground=FUNDO,
-                   activeforeground=TEXTO).pack(anchor="w", padx=18, pady=4)
+    def ajustar_limite(delta):
+        novo = max(5, min(50, var_limite.get() + delta * 5))
+        var_limite.set(novo)
+        rotulo_limite.config(text=f"{novo}%")
 
-    tk.Label(raiz, text="URL de atualização (versao.json):", font=("Segoe UI", 10),
-             bg=FUNDO, fg=TEXTO).pack(anchor="w", padx=18)
+    controle_menos_mais(linha_limite, rotulo_limite, ajustar_limite)
+
+    # Repetir o alerta
+    linha_repetir = linha_controle(
+        "Repetir alerta a cada:",
+        "Se a bateria continuar abaixo do limite, o aviso se repete "
+        "neste intervalo. 'Nunca' avisa uma vez só por queda.")
+    passos = [0, 5, 10, 15, 30]
+    var_repetir = tk.IntVar(value=config["repetir_alerta_min"]
+                            if config["repetir_alerta_min"] in passos else 0)
+    rotulo_repetir = tk.Label(
+        linha_repetir,
+        text="nunca" if var_repetir.get() == 0 else f"{var_repetir.get()} min",
+        font=("Segoe UI", 13, "bold"), bg="#2c313a", fg=TEXTO, width=8, pady=5)
+
+    def ajustar_repetir(delta):
+        i = max(0, min(len(passos) - 1, passos.index(var_repetir.get()) + delta))
+        var_repetir.set(passos[i])
+        rotulo_repetir.config(
+            text="nunca" if passos[i] == 0 else f"{passos[i]} min")
+
+    controle_menos_mais(linha_repetir, rotulo_repetir, ajustar_repetir)
+
+    tk.Frame(cartao_config, bg="#2c313a", height=1).pack(
+        fill="x", padx=16, pady=(10, 6))
+
+    # Opcoes liga/desliga, uma por linha, cada uma com seu '?'.
+    variaveis = {}
+    opcoes = [
+        ("iniciar_com_windows", "Iniciar com o Windows",
+         "O BatteryBar abre sozinho quando você liga o PC, já mostrando "
+         "a bateria na barra de tarefas."),
+        ("som_alerta", "Som no alerta",
+         "Toca dois bipes curtos junto da notificação de bateria baixa "
+         "e da de carga completa."),
+        ("aviso_carga_completa", "Avisar carga completa",
+         "Mostra uma notificação quando o teclado ou o mouse chega a "
+         "100% carregando, para você poder tirar do cabo."),
+        ("piscar_icone", "Piscar ícone em alerta",
+         "Enquanto a bateria estiver abaixo do limite, o ícone na barra "
+         "de tarefas pisca para chamar sua atenção."),
+        ("mostrar_porcentagem", "Porcentagem no ícone",
+         "Mostra o número da bateria no ícone da barra de tarefas. "
+         "Desligado, o ícone vira só uma barrinha de nível."),
+        ("atualizacoes_automaticas", "Atualizar automaticamente",
+         "Ao abrir, o BatteryBar verifica se há versão nova e se "
+         "atualiza sozinho. Só aceita atualizações assinadas."),
+    ]
+    grade_opcoes = tk.Frame(cartao_config, bg=CARTAO)
+    grade_opcoes.pack(fill="x", padx=16, pady=2)
+    grade_opcoes.columnconfigure(0, weight=1)
+    grade_opcoes.columnconfigure(1, weight=1)
+    for i, (chave, texto, ajuda) in enumerate(opcoes):
+        var = tk.BooleanVar(value=config[chave])
+        variaveis[chave] = var
+        linha = tk.Frame(grade_opcoes, bg=CARTAO)
+        linha.grid(row=i % 3, column=i // 3, sticky="w", pady=3,
+                   padx=(0, 28) if i // 3 == 0 else (0, 0))
+        tk.Checkbutton(linha, text=texto, variable=var,
+                       font=("Segoe UI", 11), bg=CARTAO, fg=TEXTO,
+                       selectcolor="#2c313a", activebackground=CARTAO,
+                       activeforeground=TEXTO,
+                       cursor="hand2").pack(side="left")
+        interrogacao(linha, ajuda).pack(side="left", padx=(8, 0))
+    var_iniciar = variaveis["iniciar_com_windows"]
+
+    linha_url = tk.Frame(cartao_config, bg=CARTAO)
+    linha_url.pack(fill="x", padx=16, pady=(12, 0))
+    tk.Label(linha_url, text="URL de atualização:",
+             font=("Segoe UI", 11), bg=CARTAO, fg=TEXTO).pack(side="left")
+    interrogacao(
+        linha_url,
+        "Endereço do arquivo que informa a versão mais nova. "
+        "O padrão é o repositório oficial do BatteryBar no GitHub; "
+        "só mude se souber o que está fazendo.").pack(side="left", padx=(8, 0))
     var_url = tk.StringVar(value=config["url_atualizacao"])
-    tk.Entry(raiz, textvariable=var_url, font=("Segoe UI", 9),
-             bg=CARTAO, fg=TEXTO, insertbackground=TEXTO,
-             relief="flat").pack(fill="x", padx=18, pady=4, ipady=4)
+    tk.Entry(cartao_config, textvariable=var_url, font=("Segoe UI", 9),
+             bg="#2c313a", fg=TEXTO, insertbackground=TEXTO,
+             relief="flat").pack(fill="x", padx=16, pady=(6, 16), ipady=6)
 
     rotulo_status = tk.Label(raiz, text=status_atualizacao, font=("Segoe UI", 9),
-                             bg=FUNDO, fg=SUAVE, wraplength=394, justify="left")
+                             bg=FUNDO, fg=SUAVE, wraplength=484, justify="left")
     rotulo_status.pack(anchor="w", padx=18, pady=(8, 2))
 
     def salvar():
         config["limite_alerta"] = int(var_limite.get())
-        config["iniciar_com_windows"] = bool(var_iniciar.get())
+        for chave, var in variaveis.items():
+            config[chave] = bool(var.get())
+        config["repetir_alerta_min"] = int(var_repetir.get())
         config["url_atualizacao"] = var_url.get().strip()
         salvar_config()
         aplicar_iniciar_com_windows(config["iniciar_com_windows"])
@@ -618,18 +815,68 @@ def criar_painel():
 
     def atualizar_agora():
         salvar()
-        threading.Thread(target=verificar_atualizacao, daemon=True).start()
+        threading.Thread(target=verificar_atualizacao, args=(True,), daemon=True).start()
+
+    def ajustar_altura():
+        raiz.update_idletasks()
+        raiz.geometry(f"520x{raiz.winfo_reqheight()}")
+
+    def abrir_configuracoes():
+        for cartao in cartoes:
+            cartao.pack_forget()
+        rotulo_status.pack_forget()
+        linha_botoes.pack_forget()
+        tela_config.pack(fill="x")
+        ajustar_altura()
+
+    def voltar_principal():
+        tela_config.pack_forget()
+        for cartao in cartoes:
+            cartao.pack(fill="x", padx=18, pady=6)
+        rotulo_status.pack(anchor="w", padx=18, pady=(8, 2))
+        linha_botoes.pack(fill="x", padx=18, pady=(14, 18))
+        ajustar_altura()
 
     linha_botoes = tk.Frame(raiz, bg=FUNDO)
-    linha_botoes.pack(pady=12)
-    tk.Button(linha_botoes, text="Salvar configurações", command=salvar,
-              font=("Segoe UI", 10), bg=CARTAO, fg=TEXTO, relief="flat",
+    linha_botoes.pack(fill="x", padx=18, pady=(14, 18))
+    linha_botoes.columnconfigure(0, weight=1, uniform="botoes")
+    linha_botoes.columnconfigure(1, weight=1, uniform="botoes")
+    tk.Button(linha_botoes, text="Abrir configurações",
+              command=abrir_configuracoes,
+              font=("Segoe UI", 11), bg=CARTAO, fg=TEXTO, relief="flat",
               activebackground="#2c313a", activeforeground=TEXTO,
-              padx=12, pady=6).pack(side="left", padx=6)
+              cursor="hand2").grid(row=0, column=0, sticky="nsew",
+                                   padx=(0, 6), ipady=9)
     tk.Button(linha_botoes, text="Verificar atualizações", command=atualizar_agora,
-              font=("Segoe UI", 10, "bold"), bg=DESTAQUE, fg="white",
+              font=("Segoe UI", 11, "bold"), bg=DESTAQUE, fg="white",
               relief="flat", activebackground="#1f6feb",
-              activeforeground="white", padx=12, pady=6).pack(side="left", padx=6)
+              activeforeground="white",
+              cursor="hand2").grid(row=0, column=1, sticky="nsew",
+                                   padx=(6, 0), ipady=9)
+
+    linha_config_botoes = tk.Frame(tela_config, bg=FUNDO)
+    linha_config_botoes.pack(fill="x", padx=18, pady=(14, 18))
+    linha_config_botoes.columnconfigure(0, weight=1, uniform="botoes")
+    linha_config_botoes.columnconfigure(1, weight=1, uniform="botoes")
+    tk.Button(linha_config_botoes, text="← Voltar", command=voltar_principal,
+              font=("Segoe UI", 11), bg=CARTAO, fg=TEXTO, relief="flat",
+              activebackground="#2c313a", activeforeground=TEXTO,
+              cursor="hand2").grid(row=0, column=0, sticky="nsew",
+                                   padx=(0, 6), ipady=9)
+
+    def salvar_e_voltar():
+        salvar()
+        voltar_principal()
+
+    tk.Button(linha_config_botoes, text="Salvar configurações",
+              command=salvar_e_voltar,
+              font=("Segoe UI", 11, "bold"), bg=DESTAQUE, fg="white",
+              relief="flat", activebackground="#1f6feb",
+              activeforeground="white", cursor="hand2").grid(
+                  row=0, column=1, sticky="nsew", padx=(6, 0), ipady=9)
+
+    # Altura exata do conteudo: nada cortado, nada sobrando.
+    ajustar_altura()
 
     contador = [0]
 
@@ -639,6 +886,15 @@ def criar_painel():
             raiz.deiconify()
             raiz.lift()
         contador[0] += 1
+        if config["piscar_icone"]:
+            for estado in DISPOSITIVOS:
+                em_alerta = (estado.porcentagem is not None
+                             and estado.porcentagem <= config["limite_alerta"]
+                             and not estado.carregando)
+                novo = em_alerta and contador[0] % 2 == 0
+                if novo != estado.piscando:
+                    estado.piscando = novo
+                    redesenhar(estado)
         if contador[0] % 30 == 0:
             # Rede de seguranca: a primeira leitura pode chegar antes de o
             # Windows registrar o icone, e a atualizacao se perderia.
@@ -755,7 +1011,7 @@ def main():
         pystray.MenuItem(
             "Verificar atualizações",
             lambda _i, _it: threading.Thread(
-                target=verificar_atualizacao, daemon=True).start(),
+                target=verificar_atualizacao, args=(True,), daemon=True).start(),
         ),
         pystray.MenuItem("Sair", sair),
     )
@@ -769,7 +1025,8 @@ def main():
         estado.icone.run_detached()
     threading.Thread(target=vigiar_mouse, daemon=True).start()
     threading.Thread(target=vigiar_teclado, daemon=True).start()
-    threading.Thread(target=verificar_atualizacao, daemon=True).start()
+    if config["atualizacoes_automaticas"]:
+        threading.Thread(target=verificar_atualizacao, daemon=True).start()
     print(f"BatteryBar v{VERSAO} rodando. Clique num icone para abrir o painel.")
     painel = criar_painel()
     painel.mainloop()
