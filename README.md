@@ -1,46 +1,90 @@
-# BatteryBar — interface e atualização automática
+<p align="center">
+  <img src="batterybar-logo.png" width="128" alt="Logo do BatteryBar">
+</p>
 
-## O que a v2.1.0 traz
+<h1 align="center">BatteryBar</h1>
 
-- **Painel**: clique num ícone da bandeja (ou botão direito → Abrir painel)
-  para ver teclado, mouse e fone com a porcentagem grande e colorida.
-  Fechar o painel só esconde; para sair de vez, botão direito → Sair.
-- **Configurações** (salvas em `config.json`, ao lado do app):
-  limite do alerta de bateria baixa, iniciar com o Windows e a URL de
-  atualização.
-- **Atualização automática**: ao abrir (e pelo botão "Verificar
-  atualizações"), o app consulta um `versao.json` publicado na internet.
-  Se houver versão nova, baixa o `app_bateria.py`, confere a assinatura
-  SHA-256, guarda backup da versão anterior (`app_bateria.py.bak`) e
-  reinicia sozinho. Sem URL configurada, nada é baixado.
+<p align="center">
+  A porcentagem da bateria dos seus periféricos sem fio, direto na barra
+  de tarefas do Windows — sem abrir o software de cada marca.
+</p>
 
-## Para ligar a atualização automática (uma vez só)
+<p align="center">
+  <img src="previa-painel-2.1.png" width="360" alt="Painel do BatteryBar">
+</p>
 
-O app precisa de um lugar público para buscar as versões. O caminho
-mais simples é um repositório público no GitHub:
+## O que ele faz
 
-1. Criar conta no GitHub (se ainda não tiver) e um repositório público
-   chamado, por exemplo, `bateria-na-barra`.
-2. Subir para ele dois arquivos: `app_bateria.py` e `versao.json`
-   (o `versao.json` é gerado pelo `gerar_versao.py`, abaixo).
-3. No painel do app, colar a URL do `versao.json` no formato:
-   `https://raw.githubusercontent.com/SEU-USUARIO/bateria-na-barra/main/versao.json`
-4. Salvar configurações. Pronto: daí em diante, cada versão nova
-   publicada no repositório chega sozinha no PC.
+- **Um ícone por dispositivo** na área de notificação (ao lado do
+  relógio), com a porcentagem desenhada e cores por nível: verde,
+  âmbar e vermelho.
+- **Painel** ao clicar num ícone: logo da marca, modelo, porcentagem
+  grande e barra de bateria de cada periférico.
+- **Alerta de bateria baixa** por notificação do Windows quando um
+  dispositivo cruza o limite que você escolher (padrão: 20%) — avisa
+  uma vez, sem ficar apitando.
+- **Inicia com o Windows** (opcional) e cria atalho na área de
+  trabalho com a logo do programa.
+- **Atualização automática assinada** (veja a seção de segurança).
+- **Leve em segundo plano**: parado, fica praticamente em 0% de CPU;
+  só redesenha ícone quando a porcentagem muda e consulta o teclado
+  uma vez por minuto.
 
-## Para publicar uma versão nova
+## Dispositivos suportados
 
-1. Alterar o `app_bateria.py` e subir o número em `VERSAO = "x.y.z"`.
-2. Rodar: `py gerar_versao.py https://raw.githubusercontent.com/SEU-USUARIO/bateria-na-barra/main`
-   (isso regenera o `versao.json` com a nova versão e assinatura).
-3. Subir `app_bateria.py` e `versao.json` atualizados para o repositório.
-4. Na próxima abertura, o app no PC detecta, baixa, confere e reinicia.
+| Dispositivo | Receptor | Como a bateria é lida |
+|---|---|---|
+| Teclado Basike BA-KEY309B | `260d:0042` (Dareu/Togran) | Consulta HID (feature report Togran) a cada 60 s |
+| Mouse Attack Shark X11 | `1d57:fa60` | Quadros de status que o receptor transmite a cada ~2 s |
+| Headset Havit Fuxi H3 | `040b:0897` (XiiSound) | **Sem leitura** — esse receptor não expõe a bateria no modo 2.4 GHz (nem o software oficial da Havit lê) |
 
-## Segurança
+O programa **só lê** a bateria: nenhum comando de configuração é
+enviado aos dispositivos.
 
-- Só baixa de endereços `https://`.
-- Só instala se a assinatura SHA-256 do arquivo baixado bater com a do
-  `versao.json` e se o código compilar sem erro.
-- Mantém `app_bateria.py.bak` com a versão anterior.
-- O repositório é público: não colocar nada pessoal nele (o código não
-  contém dados pessoais; o `config.json` fica só no PC).
+## Instalação
+
+Requer Windows 10/11 e Python 3.12+.
+
+```powershell
+winget install -e --id Python.Python.3.12
+py -m pip install hidapi pystray pillow
+py app_bateria.py
+```
+
+Na primeira abertura ele cria o atalho **BatteryBar** na área de
+trabalho. No painel, marque **Iniciar com o Windows** para ele abrir
+sozinho ao ligar o PC.
+
+## Atualização automática e segurança
+
+O app verifica novas versões neste repositório e se atualiza sozinho,
+com as seguintes proteções:
+
+- Só baixa de `raw.githubusercontent.com/GabrielbrL23/bateria-na-barra`,
+  sempre via HTTPS, com limite de tamanho.
+- Cada versão publicada tem um manifesto (`versao.json`) **assinado
+  digitalmente (Ed25519)**. O app traz a chave pública embutida e
+  **recusa qualquer atualização sem assinatura válida** — ou seja,
+  mesmo que alguém invada este repositório, sem a chave privada (que
+  nunca fica no GitHub) não consegue fazer o app instalar código
+  malicioso.
+- O arquivo baixado ainda é conferido por SHA-256 contra o manifesto
+  assinado, testado quanto à sintaxe antes de instalar, e a versão
+  anterior fica guardada em `app_bateria.py.bak`.
+
+## Como funciona por dentro
+
+Um único arquivo Python (`app_bateria.py`): `hidapi` para falar com os
+receptores, `pystray` + Pillow para os ícones da bandeja e `tkinter`
+para o painel. As logos das marcas e a logo do programa vão embutidas
+no próprio arquivo, para a atualização continuar sendo um arquivo só.
+
+Para publicar uma nova versão: ajuste `VERSAO` no app, rode
+`py gerar_versao.py https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/main`
+(assina o manifesto com a chave privada local) e suba
+`app_bateria.py` + `versao.json`.
+
+## Licença
+
+[MIT](LICENSE) — use, modifique e compartilhe à vontade, mantendo o
+aviso de copyright.

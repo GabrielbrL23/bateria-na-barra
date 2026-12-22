@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BatteryBar — v2.1.2
+BatteryBar — v2.2.0
 
 Mostra a bateria dos perifericos sem fio na area de notificacao do
 Windows (ao lado do relogio), um icone por dispositivo com a
@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.1.2"
+VERSAO = "2.2.0"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -96,6 +96,7 @@ class Estado:
         self.carregando = False
         self.alertado = False
         self.icone = None
+        self.desenhado = None  # ultimo estado ja desenhado no icone
 
 
 teclado = Estado("Teclado Basike-309B", "T", "Basike", "Teclado", "BA-KEY309B", "basike")
@@ -114,6 +115,18 @@ def cor_do_nivel(pct):
     return (46, 160, 67)  # verde
 
 
+_FONTES = {}
+
+
+def _fonte(tamanho):
+    if tamanho not in _FONTES:
+        try:
+            _FONTES[tamanho] = ImageFont.truetype("arialbd.ttf", tamanho)
+        except OSError:
+            _FONTES[tamanho] = ImageFont.load_default()
+    return _FONTES[tamanho]
+
+
 def desenhar_icone(estado):
     """Icone 64x64: fundo arredondado colorido, % grande, letra do aparelho."""
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -121,20 +134,21 @@ def desenhar_icone(estado):
     desenho.rounded_rectangle([1, 1, 62, 62], radius=14, fill=cor_do_nivel(estado.porcentagem))
     texto = "?" if estado.porcentagem is None else str(estado.porcentagem)
     tamanho = 34 if len(texto) <= 2 else 26
-    try:
-        fonte = ImageFont.truetype("arialbd.ttf", tamanho)
-        fonte_letra = ImageFont.truetype("arialbd.ttf", 16)
-    except OSError:
-        fonte = ImageFont.load_default()
-        fonte_letra = fonte
+    fonte = _fonte(tamanho)
+    fonte_letra = _fonte(16)
     desenho.text((32, 27), texto, font=fonte, fill="white", anchor="mm")
     desenho.text((32, 52), estado.rotulo, font=fonte_letra, fill="white", anchor="mm")
     return img
 
 
-def redesenhar(estado):
+def redesenhar(estado, forcar=False):
     if estado.icone is None:
         return
+    assinatura = (estado.porcentagem, estado.carregando,
+                  config["limite_alerta"])
+    if not forcar and assinatura == estado.desenhado:
+        return  # nada visivel mudou: nao gasta CPU redesenhando
+    estado.desenhado = assinatura
     estado.icone.icon = desenhar_icone(estado)
     if estado.porcentagem is None:
         estado.icone.title = f"{estado.nome}: sem leitura"
@@ -273,12 +287,99 @@ def comparar_versoes(a, b):
     return (pa > pb) - (pa < pb)
 
 
+# ---------- Assinatura das atualizacoes (Ed25519, so verificacao) ----------
+# Mesmo que alguem invada o repositorio no GitHub, sem a chave privada
+# (que nunca fica no repositorio) nao consegue assinar uma atualizacao
+# que este app aceite.
+_CHAVE_PUBLICA = bytes.fromhex(
+    "7cba8d046329eb0e2c6b75e5251bdeac4d838e6ae49a5fbaded9958f2f62e85c")
+_Q = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+
+
+def _inv(x):
+    return pow(x, _Q - 2, _Q)
+
+
+_D = -121665 * _inv(121666) % _Q
+_I = pow(2, (_Q - 1) // 4, _Q)
+
+
+def _xrecover(y):
+    xx = (y * y - 1) * _inv(_D * y * y + 1) % _Q
+    x = pow(xx, (_Q + 3) // 8, _Q)
+    if (x * x - xx) % _Q != 0:
+        x = x * _I % _Q
+    if x % 2 != 0:
+        x = _Q - x
+    return x
+
+
+_BY = 4 * _inv(5) % _Q
+_B = [_xrecover(_BY) % _Q, _BY % _Q]
+
+
+def _edwards(P, Q):
+    x1, y1 = P
+    x2, y2 = Q
+    c = _D * x1 * x2 * y1 * y2
+    return [(x1 * y2 + x2 * y1) * _inv(1 + c) % _Q,
+            (y1 * y2 + x1 * x2) * _inv(1 - c) % _Q]
+
+
+def _scalarmult(P, e):
+    Q = [0, 1]
+    while e > 0:
+        if e & 1:
+            Q = _edwards(Q, P)
+        P = _edwards(P, P)
+        e >>= 1
+    return Q
+
+
+def _decodepoint(s):
+    y = int.from_bytes(s, "little") & (2 ** 255 - 1)
+    x = _xrecover(y)
+    if (x & 1) != (s[31] >> 7):
+        x = _Q - x
+    if (-x * x + y * y - 1 - _D * x * x * y * y) % _Q != 0:
+        raise ValueError("ponto invalido")
+    return [x, y]
+
+
+def assinatura_valida(assinatura_hex, mensagem):
+    """True se a assinatura Ed25519 confere com a chave publica embutida."""
+    try:
+        sig = bytes.fromhex(assinatura_hex)
+        if len(sig) != 64:
+            return False
+        R = _decodepoint(sig[:32])
+        A = _decodepoint(_CHAVE_PUBLICA)
+        S = int.from_bytes(sig[32:], "little")
+        if S >= _L:
+            return False
+        h = int.from_bytes(
+            hashlib.sha512(sig[:32] + _CHAVE_PUBLICA + mensagem).digest(),
+            "little")
+        return _scalarmult(_B, S) == _edwards(R, _scalarmult(A, h))
+    except Exception:
+        return False
+
+
+_PREFIXO_ATUALIZACAO = (
+    "https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/")
+
+
 def baixar(url):
-    if not url.startswith("https://"):
-        raise ValueError("URL de atualização precisa ser https://")
-    pedido = urllib.request.Request(url, headers={"User-Agent": "BateriaNaBarra"})
+    # So baixa do repositorio oficial, via HTTPS, com limite de tamanho.
+    if not url.startswith(_PREFIXO_ATUALIZACAO):
+        raise ValueError("URL de atualização fora do repositório oficial")
+    pedido = urllib.request.Request(url, headers={"User-Agent": "BatteryBar"})
     with urllib.request.urlopen(pedido, timeout=20) as resposta:
-        return resposta.read()
+        dados = resposta.read(2_000_001)
+    if len(dados) > 2_000_000:
+        raise ValueError("arquivo de atualização grande demais")
+    return dados
 
 
 def verificar_atualizacao():
@@ -297,6 +398,12 @@ def verificar_atualizacao():
     try:
         status_atualizacao = "Verificando atualizações..."
         manifesto = json.loads(baixar(url_manifesto).decode("utf-8"))
+        mensagem = "{}|{}|{}".format(
+            manifesto["versao"], manifesto["url"], manifesto["sha256"]
+        ).encode("utf-8")
+        if not assinatura_valida(str(manifesto.get("assinatura", "")), mensagem):
+            status_atualizacao = "Atualização recusada: assinatura inválida."
+            return
         nova = str(manifesto["versao"])
         if comparar_versoes(nova, VERSAO) <= 0:
             status_atualizacao = f"Você já está na versão mais nova ({VERSAO})."
@@ -497,6 +604,19 @@ def criar_painel():
     contador = [0]
 
     def refrescar():
+        if painel_solicitado.is_set():
+            painel_solicitado.clear()
+            raiz.deiconify()
+            raiz.lift()
+        contador[0] += 1
+        if contador[0] % 30 == 0:
+            # Rede de seguranca: a primeira leitura pode chegar antes de o
+            # Windows registrar o icone, e a atualizacao se perderia.
+            for estado in DISPOSITIVOS:
+                redesenhar(estado, forcar=True)
+        if raiz.state() != "normal":
+            raiz.after(1000, refrescar)
+            return  # painel escondido: nada para atualizar na tela
         for estado in DISPOSITIVOS:
             rotulo = rotulos[estado.rotulo]
             barra = barras[estado.rotulo]
@@ -514,16 +634,6 @@ def criar_painel():
                     0, 0, largura * estado.porcentagem / 100, 8,
                     fill=cor, outline="")
         rotulo_status.config(text=status_atualizacao)
-        if painel_solicitado.is_set():
-            painel_solicitado.clear()
-            raiz.deiconify()
-            raiz.lift()
-        contador[0] += 1
-        if contador[0] % 3 == 0:
-            # Redesenha os icones: a primeira leitura pode chegar antes de
-            # o Windows registrar o icone, e a atualizacao se perderia.
-            for estado in DISPOSITIVOS:
-                redesenhar(estado)
         raiz.after(1000, refrescar)
 
     raiz.after(1000, refrescar)

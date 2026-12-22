@@ -39,6 +39,19 @@ def main():
         "url": f"{base}/app_bateria.py",
         "sha256": hashlib.sha256(codigo).hexdigest(),
     }
+    # Assina o manifesto com a chave privada (que nunca vai ao GitHub).
+    # O app so aceita atualizacao com assinatura valida da chave publica
+    # embutida nele: invadir o repositorio nao basta para forjar update.
+    chave = os.path.join(PASTA, "chave_assinatura.key")
+    if not os.path.exists(chave):
+        print("chave_assinatura.key nao encontrada; manifesto sem assinatura")
+        sys.exit(1)
+    from ed25519 import publickey, signature
+    sk = open(chave, "rb").read()
+    mensagem = "{}|{}|{}".format(
+        manifesto["versao"], manifesto["url"], manifesto["sha256"]
+    ).encode("utf-8")
+    manifesto["assinatura"] = signature(mensagem, sk, publickey(sk)).hex()
     with open(os.path.join(PASTA, "versao.json"), "w", encoding="utf-8") as f:
         json.dump(manifesto, f, indent=2)
     print("versao.json gerado:")
