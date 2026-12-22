@@ -30,13 +30,15 @@
   só redesenha ícone quando a porcentagem muda e consulta o teclado
   uma vez por minuto.
 
-## Dispositivos suportados
+## Dispositivos testados
 
-| Dispositivo | Receptor | Como a bateria é lida |
+Testados de verdade, nos receptores 2.4 GHz, um por um:
+
+| Dispositivo | Receptor | Resultado |
 |---|---|---|
-| Teclado Basike BA-KEY309B | `260d:0042` (Dareu/Togran) | Consulta HID (feature report Togran) a cada 60 s |
-| Mouse Attack Shark X11 | `1d57:fa60` | Quadros de status que o receptor transmite a cada ~2 s |
-| Headset Havit Fuxi H3 | `040b:0897` (XiiSound) | **Sem leitura** — esse receptor não expõe a bateria no modo 2.4 GHz (nem o software oficial da Havit lê) |
+| Teclado Basike BA-KEY309B | `260d:0042` (Dareu/Togran) | ✅ **Funcionou** — a porcentagem é lida por consulta HID (feature report Togran) a cada 60 s, incluindo indicação de carregamento |
+| Mouse Attack Shark X11 | `1d57:fa60` | ✅ **Funcionou** — o receptor transmite quadros de status a cada ~2 s com a porcentagem e o estado (na bateria, carregando, cheio) |
+| Headset Havit Fuxi H3 | `040b:0897` (XiiSound) | ❌ **Não funcionou** — esse receptor não expõe a bateria no modo 2.4 GHz: ele não transmite a porcentagem, não responde a leitura direta e nem o software oficial da Havit mostra a bateria dessa plataforma. O fone aparece no painel como "sem leitura" |
 
 O programa **só lê** a bateria: nenhum comando de configuração é
 enviado aos dispositivos.
