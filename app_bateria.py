@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BatteryBar — v2.1.1
+BatteryBar — v2.1.2
 
 Mostra a bateria dos perifericos sem fio na area de notificacao do
 Windows (ao lado do relogio), um icone por dispositivo com a
@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.1.1"
+VERSAO = "2.1.2"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -565,8 +565,15 @@ def garantir_atalho():
         subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", comando],
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except Exception:
-        pass  # atalho e conveniencia; nunca impede o app de abrir
+    except Exception as e:
+        # Atalho e conveniencia; nunca impede o app de abrir. Deixa o
+        # motivo registrado ao lado do app para diagnostico.
+        try:
+            pasta = os.path.dirname(os.path.abspath(__file__))
+            with open(os.path.join(pasta, "atalho-erro.txt"), "w", encoding="utf-8") as f:
+                f.write(repr(e))
+        except Exception:
+            pass
 
 
 # ---------- Bandeja e entrada ----------
@@ -598,6 +605,7 @@ def main():
         print("BatteryBar ja esta rodando (olhe os icones ao lado do relogio).")
         return
     carregar_config()
+    garantir_atalho()
     menu = pystray.Menu(
         pystray.MenuItem("Abrir painel", abrir_painel, default=True),
         pystray.MenuItem(
