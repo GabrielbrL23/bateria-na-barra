@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Bateria na Barra — v2.0.0
+Bateria na Barra — v2.0.1
 
 Mostra a bateria dos perifericos sem fio na area de notificacao do
 Windows (ao lado do relogio), um icone por dispositivo com a
@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.0.0"
+VERSAO = "2.0.1"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -461,7 +461,21 @@ def sair(_icone=None, _item=None):
     os._exit(0)
 
 
+def ja_esta_rodando():
+    """True se outra copia do app ja esta aberta (evita icones duplicados
+    ao clicar no atalho da area de trabalho com o app ja rodando)."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    ctypes.windll.kernel32.CreateMutexW(None, False, "BateriaNaBarraMutex")
+    return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+
+
 def main():
+    if ja_esta_rodando():
+        print("Bateria na Barra ja esta rodando (olhe os icones ao lado do relogio).")
+        return
     carregar_config()
     menu = pystray.Menu(
         pystray.MenuItem("Abrir painel", abrir_painel, default=True),
