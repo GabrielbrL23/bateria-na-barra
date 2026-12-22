@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="previa-painel-2.1.png" width="360" alt="Painel do BatteryBar">
+  <img src="painel-principal.png" width="360" alt="Tela principal do BatteryBar">
+  <img src="painel-configuracoes.png" width="360" alt="Tela de configurações do BatteryBar">
 </p>
 
 ## O que ele faz
