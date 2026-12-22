@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BatteryBar — v2.1.0
+BatteryBar — v2.1.1
 
 Mostra a bateria dos perifericos sem fio na area de notificacao do
 Windows (ao lado do relogio), um icone por dispositivo com a
@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.1.0"
+VERSAO = "2.1.1"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -540,6 +540,7 @@ def garantir_atalho():
         return
     try:
         import base64
+        import io
 
         pasta = os.path.dirname(os.path.abspath(__file__))
         caminho_icone = os.path.join(pasta, "batterybar.ico")
