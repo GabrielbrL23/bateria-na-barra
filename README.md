@@ -1,6 +1,6 @@
-# Bateria na Barra — interface e atualização automática
+# BatteryBar — interface e atualização automática
 
-## O que a v2.0.0 traz
+## O que a v2.1.0 traz
 
 - **Painel**: clique num ícone da bandeja (ou botão direito → Abrir painel)
   para ver teclado, mouse e fone com a porcentagem grande e colorida.
