@@ -42,7 +42,7 @@ Testados de verdade, nos receptores 2.4 GHz, um por um:
 |---|---|---|
 | Teclado Basike BA-KEY309B | `260d:0042` (Dareu/Togran) | ✅ **Funcionou** — a porcentagem é lida por consulta HID (feature report Togran) a cada 60 s, incluindo indicação de carregamento |
 | Mouse Attack Shark X11 | `1d57:fa60` | ✅ **Funcionou** — o receptor transmite quadros de status a cada ~2 s com a porcentagem e o estado (na bateria, carregando, cheio) |
-| Headset Havit Fuxi H3 | `040b:0897` (XiiSound) | ❌ **Não funcionou** — esse receptor não expõe a bateria no modo 2.4 GHz: ele não transmite a porcentagem, não responde a leitura direta e nem o software oficial da Havit mostra a bateria dessa plataforma. O fone aparece no painel como "sem leitura" |
+| Headset Havit Fuxi H3 | `040b:0897` (XiiSound) | ❌ **Não funcionou** — esse receptor não expõe a bateria no modo 2.4 GHz: ele não transmite a porcentagem, não responde a leitura direta e nem o software oficial da Havit mostra a bateria dessa plataforma. Por isso ele não aparece no painel |
 
 O programa **só lê** a bateria: nenhum comando de configuração é
 enviado aos dispositivos.
@@ -50,7 +50,7 @@ enviado aos dispositivos.
 ## Instalação
 
 Baixe o **`BatteryBar.exe`** na
-[página de releases](https://github.com/GabrielbrL23/bateria-na-barra/releases)
+[página de releases](https://github.com/GabrielbrL23/batterybar/releases)
 e abra. Só isso: é um executável portátil de um arquivo só — não
 precisa instalar nada, nem Python. Requer Windows 10/11.
 
@@ -84,7 +84,7 @@ Para compilar o executável portátil: `py compilar.py`
 O app verifica novas versões neste repositório e se atualiza sozinho,
 com as seguintes proteções:
 
-- Só baixa de `raw.githubusercontent.com/GabrielbrL23/bateria-na-barra`,
+- Só baixa de `raw.githubusercontent.com/GabrielbrL23/batterybar`,
   sempre via HTTPS, com limite de tamanho.
 - Cada versão publicada tem um manifesto (`versao.json`) **assinado
   digitalmente (Ed25519)**. O app traz a chave pública embutida e
@@ -104,7 +104,7 @@ para o painel. As logos das marcas e a logo do programa vão embutidas
 no próprio arquivo, para a atualização continuar sendo um arquivo só.
 
 Para publicar uma nova versão: ajuste `VERSAO` no app, rode
-`py gerar_versao.py https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/main`
+`py gerar_versao.py https://raw.githubusercontent.com/GabrielbrL23/batterybar/main`
 (assina o manifesto com a chave privada local) e suba
 `app_bateria.py` + `versao.json`.
 
