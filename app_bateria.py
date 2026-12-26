@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.5.0"
+VERSAO = "2.5.1"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -64,6 +64,7 @@ config = {
     "atualizacoes_automaticas": True,
     "piscar_icone": False,
     "mostrar_porcentagem": True,
+    "cores_controles": {},  # serie do controle -> indice da cor fixa
     "url_atualizacao": (
         "https://raw.githubusercontent.com/GabrielbrL23/"
         "batterybar/main/" + _MANIFESTO),
@@ -129,6 +130,7 @@ for _i in range(4):
     _c.dinamico = True
     _c.caminho = None  # caminho HID do controle ocupando este espaco
     _c.cor = None      # (nome, (r, g, b)) da barra de luz / cartao
+    _c.identidade = None  # MAC do controle ocupando este espaco
     controles.append(_c)
 DISPOSITIVOS = [teclado, mouse] + controles
 MENU_BANDEJA = None  # preenchido no main(); reusado pelo controle dinamico
@@ -414,6 +416,7 @@ def definir_presenca_controle(estado, presente, nome=None, modelo=None):
         estado.carregando = False
         estado.alertado = False
         estado.caminho = None
+        estado.identidade = None
         if estado.icone is not None:
             try:
                 estado.icone.stop()
@@ -519,18 +522,20 @@ def _enviar_cor_controle(dev, rgb, bluetooth):
             crc = binascii.crc32(bytes([0xA2]) + bytes(dados[:74])) & 0xFFFFFFFF
             dados[74:78] = list(crc.to_bytes(4, "little"))
         else:
+            # USB: [05][flags][0][0][vibracao][vibracao][R][G][B]
+            # (bytes mapeados no DS4 do Gabriel em 2026-12-26)
             dados = [0] * 32
             dados[0] = 0x05
             dados[1] = 0xFF
-            dados[4] = r
-            dados[5] = g
-            dados[6] = b
+            dados[6] = r
+            dados[7] = g
+            dados[8] = b
         dev.write(dados)
     except OSError:
         pass
 
 
-def _ler_controle_sony(estado, caminho, nome):
+def _ler_controle_sony(estado, caminho, nome, serie=""):
     """Le um controle Sony ate ele desconectar; libera o espaco no fim."""
     try:
         dev = hid.device()
@@ -542,13 +547,49 @@ def _ler_controle_sony(estado, caminho, nome):
             dev.get_feature_report(0x02, 37)
         except OSError:
             pass
-        indice = controles.index(estado)
-        estado.cor = CORES_CONTROLE[indice % len(CORES_CONTROLE)]
+        if estado.cor is None:
+            estado.cor = CORES_CONTROLE[0]
+        # Identidade do controle, igual no Bluetooth e no USB: no
+        # Bluetooth o numero de serie e o MAC invertido; no USB o MAC
+        # vem do feature report 0x12 (invertido para casar com o serie).
+        identidade = ""
+        serie_limpa = "".join(c for c in serie.lower() if c in "0123456789abcdef")
+        if len(serie_limpa) == 12:
+            identidade = serie_limpa
+        else:
+            try:
+                mac = dev.get_feature_report(0x12, 16)
+                if len(mac) >= 7:
+                    identidade = "".join(f"{b:02x}" for b in reversed(mac[1:7]))
+            except OSError:
+                identidade = ""
+        if identidade and any(c is not estado and c.identidade == identidade
+                              for c in controles):
+            # Mesmo controle fisico por Bluetooth e USB ao mesmo tempo:
+            # nao mostra cartao duplicado; espera este caminho sumir.
+            dev.close()
+            while any(d["path"] == caminho for d in hid.enumerate(0x054C, 0)):
+                time.sleep(3)
+            estado.caminho = None
+            return
+        estado.identidade = identidade or None
+        if identidade:
+            cores = config.setdefault("cores_controles", {})
+            em_uso = {c.cor[0] for c in controles
+                      if c is not estado and c.caminho is not None and c.cor}
+            indice = cores.get(identidade)
+            if indice is None or CORES_CONTROLE[indice % len(CORES_CONTROLE)][0] in em_uso:
+                indice = next((i for i, cor in enumerate(CORES_CONTROLE)
+                               if cor[0] not in em_uso), 0)
+                cores[identidade] = indice
+                salvar_config()
+            estado.cor = CORES_CONTROLE[indice % len(CORES_CONTROLE)]
         definir_presenca_controle(
             estado, True, f"Controle {nome} ({estado.cor[0]})",
             "Bluetooth / USB")
         ultimo = None
         cor_enviada = False
+        ultimo_pedido = time.time()
         while True:
             dados = dev.read(128, 1000)
             if not dados:
@@ -556,6 +597,14 @@ def _ler_controle_sony(estado, caminho, nome):
                            for d in hid.enumerate(0x054C, 0)):
                     break
                 continue
+            if ultimo is None and time.time() - ultimo_pedido > 3:
+                # Sem leitura ainda (DS4 v1 preso no relatorio curto):
+                # pede o relatorio completo de novo.
+                ultimo_pedido = time.time()
+                try:
+                    dev.get_feature_report(0x02, 37)
+                except OSError:
+                    pass
             if not cor_enviada and dados[0] in (0x01, 0x11, 0x31):
                 cor_enviada = True
                 _enviar_cor_controle(dev, estado.cor[1],
@@ -579,16 +628,36 @@ def vigiar_controle():
             for d in hid.enumerate(0x054C, 0):
                 modelo = CONTROLES_SONY.get((d["vendor_id"], d["product_id"]))
                 if modelo and d.get("usage_page") == 1 and d.get("usage") in (4, 5):
-                    achados[d["path"]] = modelo
-            for caminho, modelo in achados.items():
+                    serie = (d.get("serial_number") or "").strip()
+                    if not serie:
+                        caminho_txt = d["path"]
+                        if isinstance(caminho_txt, bytes):
+                            caminho_txt = caminho_txt.decode("utf-8", "ignore")
+                        serie = caminho_txt
+                    achados[d["path"]] = (modelo, serie)
+            for caminho, (modelo, serie) in achados.items():
                 if any(c.caminho == caminho for c in controles):
                     continue
                 livre = next((c for c in controles if c.caminho is None), None)
                 if livre is None:
                     break
+                # Cor fixa por controle: a salva para esta serie, ou a
+                # primeira cor livre (que fica salva para ele).
+                cores = config.setdefault("cores_controles", {})
+                em_uso = {c.cor[0] for c in controles
+                          if c.caminho is not None and c.cor}
+                indice = cores.get(serie)
+                if indice is None or CORES_CONTROLE[indice % len(CORES_CONTROLE)][0] in em_uso:
+                    indice = next(
+                        (i for i, cor in enumerate(CORES_CONTROLE)
+                         if cor[0] not in em_uso), 0)
+                    if serie:
+                        cores[serie] = indice
+                        salvar_config()
+                livre.cor = CORES_CONTROLE[indice % len(CORES_CONTROLE)]
                 livre.caminho = caminho
                 threading.Thread(target=_ler_controle_sony,
-                                 args=(livre, caminho, modelo),
+                                 args=(livre, caminho, modelo, serie),
                                  daemon=True).start()
             if not achados:
                 generico = _bateria_bluetooth_windows()
@@ -1198,6 +1267,8 @@ def criar_painel():
             subtitulo = getattr(estado, "_subtitulo", None)
             if subtitulo is not None:
                 texto = f"{estado.tipo} · {estado.modelo}"
+                if estado.carregando:
+                    texto += " · carregando"
                 if subtitulo.cget("text") != texto:
                     subtitulo.config(text=texto)
             marca = getattr(estado, "_marca", None)
@@ -1222,10 +1293,9 @@ def criar_painel():
             if estado.porcentagem is None:
                 rotulo.config(text="sem leitura", font=("Segoe UI", 13, "bold"), fg=SUAVE)
             else:
-                extra = " ⚡" if estado.carregando else ""
                 r, g, b = cor_do_nivel(estado.porcentagem)
                 cor = f"#{r:02x}{g:02x}{b:02x}"
-                rotulo.config(text=f"{estado.porcentagem}%{extra}",
+                rotulo.config(text=f"{estado.porcentagem}%",
                               font=("Segoe UI", 22, "bold"), fg=cor)
                 barra.create_rectangle(
                     0, 0, largura * estado.porcentagem / 100, 8,
