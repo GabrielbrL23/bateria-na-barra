@@ -20,6 +20,10 @@
   âmbar e vermelho.
 - **Painel** ao clicar num ícone: logo da marca, modelo, porcentagem
   grande e barra de bateria de cada periférico.
+- **Controles aparecem sozinhos**: conectou um controle compatível
+  (Bluetooth ou USB), ele ganha cartão e ícone na hora — até 4 ao
+  mesmo tempo, cada um com uma cor na barra de luz combinando com o
+  cartão, pra você saber qual é qual. Desconectou, some.
 - **Alerta de bateria baixa** por notificação do Windows quando um
   dispositivo cruza o limite que você escolher — com som opcional,
   repetição programável e ícone piscando em alerta.
@@ -36,16 +40,22 @@
 
 ## Dispositivos testados
 
-Testados de verdade, nos receptores 2.4 GHz, um por um:
+Testados de verdade, um por um:
 
 | Dispositivo | Receptor | Resultado |
 |---|---|---|
 | Teclado Basike BA-KEY309B | `260d:0042` (Dareu/Togran) | ✅ **Funcionou** — a porcentagem é lida por consulta HID (feature report Togran) a cada 60 s, incluindo indicação de carregamento |
 | Mouse Attack Shark X11 | `1d57:fa60` | ✅ **Funcionou** — o receptor transmite quadros de status a cada ~2 s com a porcentagem e o estado (na bateria, carregando, cheio) |
+| Controle DualShock 4 (v1 e v2) | Bluetooth / USB (`054c:05c4` e `054c:09cc`) | ✅ **Funcionou** — a bateria vem nos relatórios HID do controle (nível de 0 a 10, em passos de 10%), incluindo indicação de carregamento; dois controles ao mesmo tempo, cada um com sua cor na barra de luz |
 | Headset Havit Fuxi H3 | `040b:0897` (XiiSound) | ❌ **Não funcionou** — esse receptor não expõe a bateria no modo 2.4 GHz: ele não transmite a porcentagem, não responde a leitura direta e nem o software oficial da Havit mostra a bateria dessa plataforma. Por isso ele não aparece no painel |
 
-O programa **só lê** a bateria: nenhum comando de configuração é
-enviado aos dispositivos.
+DualSense e controles Bluetooth cuja bateria o Windows expõe
+(ex.: Xbox) também têm leitura implementada, mas ainda **não foram
+testados** em hardware real.
+
+O programa **só lê** a bateria: o único comando enviado é a cor da
+barra de luz do controle, para identificar qual cartão é de qual
+controle.
 
 ## Instalação
 

@@ -41,7 +41,7 @@ import hid
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
-VERSAO = "2.4.0"
+VERSAO = "2.5.0"
 MOUSE = (0x1D57, 0xFA60)
 TECLADO = (0x260D, 0x0042)
 INTERVALO_TECLADO = 60  # segundos entre consultas ao teclado
@@ -66,7 +66,7 @@ config = {
     "mostrar_porcentagem": True,
     "url_atualizacao": (
         "https://raw.githubusercontent.com/GabrielbrL23/"
-        "bateria-na-barra/main/" + _MANIFESTO),
+        "batterybar/main/" + _MANIFESTO),
 }
 status_atualizacao = ""  # so aparece quando o usuario clica em verificar
 painel_solicitado = threading.Event()
@@ -114,11 +114,24 @@ class Estado:
         self.piscando = False  # fase atual do pisca-pisca do icone
         self.icone = None
         self.desenhado = None  # ultimo estado ja desenhado no icone
+        self.presente = True   # controle so aparece quando conectado
+        self.dinamico = False
 
 
 teclado = Estado("Teclado Basike-309B", "T", "Basike", "Teclado", "BA-KEY309B", "basike")
 mouse = Estado("Mouse Attack Shark X11", "M", "Attack Shark", "Mouse", "X11", "attackshark")
-DISPOSITIVOS = [teclado, mouse]
+# Ate 4 controles ao mesmo tempo, cada um com cartao e icone proprios.
+controles = []
+for _i in range(4):
+    _c = Estado("Controle", f"C{_i + 1}", "Controle", "Controle",
+                "Bluetooth / USB", "")
+    _c.presente = False
+    _c.dinamico = True
+    _c.caminho = None  # caminho HID do controle ocupando este espaco
+    _c.cor = None      # (nome, (r, g, b)) da barra de luz / cartao
+    controles.append(_c)
+DISPOSITIVOS = [teclado, mouse] + controles
+MENU_BANDEJA = None  # preenchido no main(); reusado pelo controle dinamico
 
 
 def cor_do_nivel(pct):
@@ -339,6 +352,259 @@ def vigiar_teclado():
             time.sleep(INTERVALO_TECLADO)
 
 
+# ---------- Controle: aparece ao conectar, some ao desconectar ----------
+# DualShock 4 (Sony 054c:09cc/05c4) e DualSense (054c:0ce6): a bateria
+# vem nos relatorios HID, nivel de 0 a 10 no nibble baixo e bit de
+# carregando. Confirmado no DS4 do Gabriel em 2026-12-26 (Bluetooth
+# byte 32 = 0x0a; USB byte 30 = 0x1a carregando). Outros controles
+# Bluetooth: le a porcentagem que o proprio Windows expoe.
+
+# Cor de cada espaco de controle: a barra de luz do controle acende
+# nesta cor e o cartao mostra o mesmo ponto colorido.
+CORES_CONTROLE = [("azul", (0, 120, 255)), ("vermelho", (255, 60, 60)),
+                  ("verde", (60, 220, 120)), ("rosa", (255, 80, 200))]
+
+CONTROLES_SONY = {(0x054C, 0x09CC): "DualShock 4",
+                  (0x054C, 0x05C4): "DualShock 4",
+                  (0x054C, 0x0CE6): "DualSense"}
+
+
+def interpretar_relatorio_controle(dados, modelo="DualShock 4"):
+    """(porcentagem, carregando) de um relatorio DS4/DualSense, ou None."""
+    if not dados:
+        return None
+    if modelo == "DualSense":
+        if dados[0] == 0x31 and len(dados) > 54:  # Bluetooth
+            byte = dados[54]
+        elif dados[0] == 0x01 and len(dados) > 53:  # USB
+            byte = dados[53]
+        else:
+            return None
+    elif dados[0] == 0x11 and len(dados) > 32:    # DS4 Bluetooth
+        byte = dados[32]
+    elif dados[0] == 0x01 and 30 < len(dados) <= 64:  # DS4 USB
+        byte = dados[30]
+    # DS4 v1 por Bluetooth manda relatorio curto 0x01 sem bateria:
+    # nao interpretar (daria 0% falso).
+    else:
+        return None
+    nivel = byte & 0x0F
+    if nivel > 10:
+        return None
+    return (min(100, nivel * 10), bool(byte & 0x10))
+
+
+def definir_presenca_controle(estado, presente, nome=None, modelo=None):
+    if nome:
+        estado.nome = nome
+        estado.marca = nome.replace("Controle ", "")
+    if modelo:
+        estado.modelo = modelo
+    if presente and not estado.presente:
+        estado.presente = True
+        estado.desenhado = None
+        if MENU_BANDEJA is not None:
+            estado.icone = pystray.Icon(
+                estado.rotulo, desenhar_icone(estado),
+                f"{estado.nome}: lendo...", MENU_BANDEJA)
+            estado.icone.run_detached()
+    elif not presente and estado.presente:
+        estado.presente = False
+        estado.porcentagem = None
+        estado.carregando = False
+        estado.alertado = False
+        estado.caminho = None
+        if estado.icone is not None:
+            try:
+                estado.icone.stop()
+            except Exception:
+                pass
+            estado.icone = None
+
+
+def _bateria_bluetooth_windows():
+    """Controles Bluetooth cuja bateria o Windows expoe (ex.: Xbox).
+
+    Devolve (nome, porcentagem) ou None. Somente leitura, via SetupAPI.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        setupapi = ctypes.windll.setupapi
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+        class SP_DEVINFO_DATA(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("ClassGuid", GUID),
+                        ("DevInst", wintypes.DWORD),
+                        ("Reserved", ctypes.POINTER(ctypes.c_ulong))]
+
+        class DEVPROPKEY(ctypes.Structure):
+            _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+        def guid(texto):
+            p = texto.strip("{}").split("-")
+            g = GUID()
+            g.Data1 = int(p[0], 16); g.Data2 = int(p[1], 16)
+            g.Data3 = int(p[2], 16)
+            for i, b in enumerate(bytes.fromhex(p[3] + p[4])):
+                g.Data4[i] = b
+            return g
+
+        chave_bateria = DEVPROPKEY(guid("{104EA319-6EE2-4701-BD47-8DDBF425BBE5}"), 2)
+        chave_nome = DEVPROPKEY(guid("{a45c254e-df1c-4efd-8020-67d146a850e0}"), 14)
+
+        def ler(info, dev, chave):
+            tipo, tamanho = wintypes.DWORD(), wintypes.DWORD()
+            setupapi.SetupDiGetDevicePropertyW(
+                info, ctypes.byref(dev), ctypes.byref(chave),
+                ctypes.byref(tipo), None, 0, ctypes.byref(tamanho), 0)
+            if not tamanho.value:
+                return None
+            buf = ctypes.create_string_buffer(tamanho.value)
+            if not setupapi.SetupDiGetDevicePropertyW(
+                    info, ctypes.byref(dev), ctypes.byref(chave),
+                    ctypes.byref(tipo), buf, tamanho.value,
+                    ctypes.byref(tamanho), 0):
+                return None
+            if tipo.value == 18:
+                return buf.value.decode("utf-16-le", "replace").rstrip("\x00")
+            if tipo.value == 3:
+                return buf.raw[0]
+            return None
+
+        info = setupapi.SetupDiGetClassDevsW(None, None, None, 0x2 | 0x4)
+        try:
+            indice = 0
+            while True:
+                dev = SP_DEVINFO_DATA()
+                dev.cbSize = ctypes.sizeof(dev)
+                if not setupapi.SetupDiEnumDeviceInfo(info, indice, ctypes.byref(dev)):
+                    break
+                indice += 1
+                bateria = ler(info, dev, chave_bateria)
+                if not isinstance(bateria, int) or bateria > 100:
+                    continue
+                nome = ler(info, dev, chave_nome) or ""
+                baixo = nome.lower()
+                if any(p in baixo for p in ("xbox", "gamepad", "8bitdo",
+                                            "gamesir", "pro controller")):
+                    return (nome, bateria)
+            return None
+        finally:
+            setupapi.SetupDiDestroyDeviceInfoList(info)
+    except Exception:
+        return None
+
+
+def _enviar_cor_controle(dev, rgb, bluetooth):
+    """Acende a barra de luz do DS4/DualSense na cor do espaco dele."""
+    import binascii
+    r, g, b = rgb
+    try:
+        if bluetooth:
+            dados = [0] * 78
+            dados[0] = 0x11
+            dados[1] = 0xC0
+            dados[2] = 0x20
+            dados[3] = 0xFF
+            dados[6] = r
+            dados[7] = g
+            dados[8] = b
+            crc = binascii.crc32(bytes([0xA2]) + bytes(dados[:74])) & 0xFFFFFFFF
+            dados[74:78] = list(crc.to_bytes(4, "little"))
+        else:
+            dados = [0] * 32
+            dados[0] = 0x05
+            dados[1] = 0xFF
+            dados[4] = r
+            dados[5] = g
+            dados[6] = b
+        dev.write(dados)
+    except OSError:
+        pass
+
+
+def _ler_controle_sony(estado, caminho, nome):
+    """Le um controle Sony ate ele desconectar; libera o espaco no fim."""
+    try:
+        dev = hid.device()
+        dev.open_path(caminho)
+        try:
+            # DS4 v1 por Bluetooth so manda o relatorio completo
+            # (com bateria) depois deste pedido. Confirmado no
+            # controle do Gabriel em 2026-12-26.
+            dev.get_feature_report(0x02, 37)
+        except OSError:
+            pass
+        indice = controles.index(estado)
+        estado.cor = CORES_CONTROLE[indice % len(CORES_CONTROLE)]
+        definir_presenca_controle(
+            estado, True, f"Controle {nome} ({estado.cor[0]})",
+            "Bluetooth / USB")
+        ultimo = None
+        cor_enviada = False
+        while True:
+            dados = dev.read(128, 1000)
+            if not dados:
+                if not any(d["path"] == caminho
+                           for d in hid.enumerate(0x054C, 0)):
+                    break
+                continue
+            if not cor_enviada and dados[0] in (0x01, 0x11, 0x31):
+                cor_enviada = True
+                _enviar_cor_controle(dev, estado.cor[1],
+                                     bluetooth=dados[0] in (0x11, 0x31)
+                                     or len(dados) > 64)
+            leitura = interpretar_relatorio_controle(dados, nome)
+            if leitura is not None and leitura != ultimo:
+                ultimo = leitura
+                atualizar(estado, leitura[0], carregando=leitura[1])
+        dev.close()
+    except OSError:
+        pass
+    definir_presenca_controle(estado, False)
+
+
+def vigiar_controle():
+    """Gerente: cada controle conectado ganha um espaco (cartao+icone)."""
+    while True:
+        try:
+            achados = {}
+            for d in hid.enumerate(0x054C, 0):
+                modelo = CONTROLES_SONY.get((d["vendor_id"], d["product_id"]))
+                if modelo and d.get("usage_page") == 1 and d.get("usage") in (4, 5):
+                    achados[d["path"]] = modelo
+            for caminho, modelo in achados.items():
+                if any(c.caminho == caminho for c in controles):
+                    continue
+                livre = next((c for c in controles if c.caminho is None), None)
+                if livre is None:
+                    break
+                livre.caminho = caminho
+                threading.Thread(target=_ler_controle_sony,
+                                 args=(livre, caminho, modelo),
+                                 daemon=True).start()
+            if not achados:
+                generico = _bateria_bluetooth_windows()
+                estado = controles[0]
+                if generico is None:
+                    if estado.caminho == "bluetooth-generico":
+                        definir_presenca_controle(estado, False)
+                elif estado.caminho is None or estado.caminho == "bluetooth-generico":
+                    estado.caminho = "bluetooth-generico"
+                    definir_presenca_controle(
+                        estado, True, f"Controle {generico[0]}", "Bluetooth")
+                    atualizar(estado, generico[1], carregando=False)
+            time.sleep(3)
+        except OSError:
+            time.sleep(5)
+
 # ---------- Atualizacao automatica ----------
 
 def comparar_versoes(a, b):
@@ -430,6 +696,9 @@ def assinatura_valida(assinatura_hex, mensagem):
 
 
 _PREFIXOS_ATUALIZACAO = (
+    "https://raw.githubusercontent.com/GabrielbrL23/batterybar/",
+    "https://github.com/GabrielbrL23/batterybar/releases/download/",
+    # Nome antigo do repositorio (redireciona para o novo):
     "https://raw.githubusercontent.com/GabrielbrL23/bateria-na-barra/",
     "https://github.com/GabrielbrL23/bateria-na-barra/releases/download/",
 )
@@ -615,26 +884,38 @@ def criar_painel():
 
     rotulos = {}
     barras = {}
-    cartoes = []
+    cartoes = {}
+    area_cartoes = tk.Frame(raiz, bg=FUNDO)
+    area_cartoes.pack(fill="x")
     for estado in DISPOSITIVOS:
-        cartao = tk.Frame(raiz, bg=CARTAO)
-        cartao.pack(fill="x", padx=18, pady=6)
-        cartoes.append(cartao)
+        cartao = tk.Frame(area_cartoes, bg=CARTAO)
+        if estado.presente:
+            cartao.pack(fill="x", padx=18, pady=6)
+        cartoes[estado.rotulo] = cartao
         linha = tk.Frame(cartao, bg=CARTAO)
         linha.pack(fill="x", padx=14, pady=(12, 2))
         logo = imagens_logo.get(estado.logo)
         if logo is not None:
             tk.Label(linha, image=logo, bg=CARTAO).pack(side="left")
         else:
-            tk.Label(linha, text=estado.marca, font=("Segoe UI", 14, "bold"),
-                     bg=CARTAO, fg=TEXTO).pack(side="left")
+            if estado.dinamico:
+                ponto = tk.Label(linha, text="●", font=("Segoe UI", 14),
+                                 bg=CARTAO, fg=SUAVE)
+                ponto.pack(side="left", padx=(0, 8))
+                estado._ponto = ponto
+            marca = tk.Label(linha, text=estado.marca,
+                             font=("Segoe UI", 14, "bold"),
+                             bg=CARTAO, fg=TEXTO)
+            marca.pack(side="left")
+            estado._marca = marca  # controle: nome chega ao conectar
         rotulo = tk.Label(linha, text="—", font=("Segoe UI", 22, "bold"),
                           bg=CARTAO, fg=SUAVE)
         rotulo.pack(side="right")
         rotulos[estado.rotulo] = rotulo
-        tk.Label(cartao, text=f"{estado.tipo} · {estado.modelo}",
-                 font=("Segoe UI", 9), bg=CARTAO, fg=SUAVE).pack(
-                     anchor="w", padx=14)
+        subtitulo = tk.Label(cartao, text=f"{estado.tipo} · {estado.modelo}",
+                             font=("Segoe UI", 9), bg=CARTAO, fg=SUAVE)
+        subtitulo.pack(anchor="w", padx=14)
+        estado._subtitulo = subtitulo
         barra = tk.Canvas(cartao, height=8, bg="#2c313a", highlightthickness=0)
         barra.pack(fill="x", padx=14, pady=(8, 14))
         barras[estado.rotulo] = barra
@@ -820,10 +1101,14 @@ def criar_painel():
     def ajustar_altura():
         raiz.update_idletasks()
         raiz.geometry(f"520x{raiz.winfo_reqheight()}")
+        # Segunda passada: cartao que acabou de entrar pode so refletir
+        # na altura requerida depois do primeiro redesenho.
+        raiz.after_idle(lambda: (raiz.update_idletasks(),
+                                 raiz.geometry(
+                                     f"520x{raiz.winfo_reqheight()}")))
 
     def abrir_configuracoes():
-        for cartao in cartoes:
-            cartao.pack_forget()
+        area_cartoes.pack_forget()
         rotulo_status.pack_forget()
         linha_botoes.pack_forget()
         tela_config.pack(fill="x")
@@ -831,14 +1116,13 @@ def criar_painel():
 
     def voltar_principal():
         tela_config.pack_forget()
-        for cartao in cartoes:
-            cartao.pack(fill="x", padx=18, pady=6)
+        area_cartoes.pack(fill="x")
         rotulo_status.pack(anchor="w", padx=18, pady=(8, 2))
-        linha_botoes.pack(fill="x", padx=18, pady=(14, 18))
+        linha_botoes.pack(fill="x", padx=18, pady=(14, 18), side="bottom")
         ajustar_altura()
 
     linha_botoes = tk.Frame(raiz, bg=FUNDO)
-    linha_botoes.pack(fill="x", padx=18, pady=(14, 18))
+    linha_botoes.pack(fill="x", padx=18, pady=(14, 18), side="bottom")
     linha_botoes.columnconfigure(0, weight=1, uniform="botoes")
     linha_botoes.columnconfigure(1, weight=1, uniform="botoes")
     tk.Button(linha_botoes, text="Abrir configurações",
@@ -900,6 +1184,33 @@ def criar_painel():
             # Windows registrar o icone, e a atualizacao se perderia.
             for estado in DISPOSITIVOS:
                 redesenhar(estado, forcar=True)
+        # Cartao do controle acompanha a conexao dele.
+        mudou = False
+        for estado in DISPOSITIVOS:
+            cartao = cartoes[estado.rotulo]
+            visivel = bool(cartao.winfo_manager())
+            if estado.presente and not visivel:
+                cartao.pack(fill="x", padx=18, pady=6)
+                mudou = True
+            elif not estado.presente and visivel:
+                cartao.pack_forget()
+                mudou = True
+            subtitulo = getattr(estado, "_subtitulo", None)
+            if subtitulo is not None:
+                texto = f"{estado.tipo} · {estado.modelo}"
+                if subtitulo.cget("text") != texto:
+                    subtitulo.config(text=texto)
+            marca = getattr(estado, "_marca", None)
+            if marca is not None and marca.cget("text") != estado.marca:
+                marca.config(text=estado.marca)
+            ponto = getattr(estado, "_ponto", None)
+            if ponto is not None and estado.cor is not None:
+                r, g, b = estado.cor[1]
+                cor = f"#{r:02x}{g:02x}{b:02x}"
+                if ponto.cget("fg") != cor:
+                    ponto.config(fg=cor)
+        if mudou and tela_config.winfo_manager() == "":
+            ajustar_altura()
         if raiz.state() != "normal":
             raiz.after(1000, refrescar)
             return  # painel escondido: nada para atualizar na tela
@@ -1006,6 +1317,7 @@ def main():
         return
     carregar_config()
     garantir_atalho()
+    global MENU_BANDEJA
     menu = pystray.Menu(
         pystray.MenuItem("Abrir painel", abrir_painel, default=True),
         pystray.MenuItem(
@@ -1015,7 +1327,10 @@ def main():
         ),
         pystray.MenuItem("Sair", sair),
     )
+    MENU_BANDEJA = menu
     for estado in DISPOSITIVOS:
+        if not estado.presente:
+            continue
         estado.icone = pystray.Icon(
             estado.rotulo,
             desenhar_icone(estado),
@@ -1025,6 +1340,7 @@ def main():
         estado.icone.run_detached()
     threading.Thread(target=vigiar_mouse, daemon=True).start()
     threading.Thread(target=vigiar_teclado, daemon=True).start()
+    threading.Thread(target=vigiar_controle, daemon=True).start()
     if config["atualizacoes_automaticas"]:
         threading.Thread(target=verificar_atualizacao, daemon=True).start()
     print(f"BatteryBar v{VERSAO} rodando. Clique num icone para abrir o painel.")

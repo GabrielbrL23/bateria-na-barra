@@ -1,6 +1,6 @@
 {
-  "versao": "2.4.0",
-  "url": "https://github.com/GabrielbrL23/bateria-na-barra/releases/download/v2.4.0/BatteryBar.exe",
-  "sha256": "08c22fc6f86ec21017c981c828258e8e3fc0c30286512fa75c7afb65aa075be6",
-  "assinatura": "f13884160a1629e05d87ba260436a56c030e995895e479299b47f2df7cf59a9248b0acc6c55243b3ef94e00241175bb798c353e75203a6aea9a0daf7c2acfc06"
+  "versao": "2.5.0",
+  "url": "https://github.com/GabrielbrL23/bateria-na-barra/releases/download/v2.5.0/BatteryBar.exe",
+  "sha256": "08a9d71f52c4e2223b7e8ea58e84c5528a8e4c5cb28317fa552996c5d4f4e118",
+  "assinatura": "d70325957cb97d6b25b36423c892e60d2ea538315fea9795dac3ec98817caf022ca945b400c3a1e663bc9b00ad74f7ed23ef3bf27b66527de4b5ffd55589860a"
 }
